@@ -2,7 +2,8 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { init, type LDContext } from '@launchdarkly/node-server-sdk';
-import { initAi } from '@launchdarkly/server-sdk-ai';
+import { config as aiConfig, initClient, inspectConfig } from '@launchdarkly/ai-server';
+import { createOpenAIHandler } from '@launchdarkly/ai-openai-messages';
 import { Observability } from '@launchdarkly/observability-node';
 import OpenAI from 'openai';
 import path from 'path';
@@ -71,7 +72,18 @@ const ldInitPromise = ldClient.waitForInitialization().then(() => {
   return false;
 });
 
-const aiClient = initAi(ldClient);
+// Hand the client built above to the AI SDK rather than letting it make its
+// own, so AI calls and the observability plugin share one client.
+// The cast is required, not cosmetic: ai-server's LDClientInterface declares
+// close() as Promise<void> while node-server-sdk 9.13 returns void, so the
+// peer versions it accepts do not actually typecheck against it.
+const aiReadyPromise = ldInitPromise
+  .then(() => initClient(ldClient as unknown as Parameters<typeof initClient>[0]))
+  .then(() => true)
+  .catch((error) => {
+  console.error('❌ LaunchDarkly AI SDK initialization failed:', error);
+  return false;
+});
 
 // API endpoint for pet casting with photo upload
 app.post('/api/cast', upload.single('photo'), async (req, res) => {
@@ -208,12 +220,14 @@ app.post('/api/cast', upload.single('photo'), async (req, res) => {
     try {
       // CALL 2: Try to create chat with LaunchDarkly AI
 
-      // Default value to use when config is not enabled
-      const defaultValue = {
-        enabled: false
-      };
+      // There is no createChat and no default value to pass: this SDK has no
+      // `default=` parameter, so an unserved config throws and the existing
+      // catch below falls back to calling OpenAI directly, exactly as before.
+      if (!(await aiReadyPromise)) {
+        throw new Error('LaunchDarkly chat not available');
+      }
 
-      const chat = await aiClient.createChat(aiConfigKey, context, defaultValue, {
+      const variables = {
         petName: name,
         petType: type,
         breed: breed || 'unknown breed',
@@ -223,22 +237,23 @@ app.post('/api/cast', upload.single('photo'), async (req, res) => {
         distinctiveFeatures: petDescription?.distinctiveFeatures?.join(', ') || '',
         expression: petDescription?.expression || '',
         fullDescription: petDescription?.fullDescription || ''
-      });
-
-
-      // Check if chat is available
-      if (!chat) {
-        console.log('LaunchDarkly AI chat configuration is not enabled');
-        throw new Error('LaunchDarkly chat not available');
-      }
+      };
 
       // The user prompt will be substituted with the variables we passed
       // The LaunchDarkly config should have the full prompt template
       const userPrompt = 'Generate the casting for this pet';
 
-      // Invoke chat and get response - this will use the prompts from LaunchDarkly config
-      const chatResponse = await chat.invoke(userPrompt);
-      const responseContent = chatResponse.message?.content || '';
+      // The first-party OpenAI handler renders the prompt templates and emits
+      // the duration, token, and success/error metrics. A hand-rolled handler
+      // would have to call parseTemplate itself; this one does not.
+      const chatResponse = await aiConfig({
+        key: aiConfigKey,
+        // The handler builds its own OpenAI client from OPENAI_API_KEY; its
+        // only argument is content-capture options, not a client instance.
+        handler: createOpenAIHandler(),
+      }).invoke(userPrompt, context, variables);
+
+      const responseContent = chatResponse.response || '';
 
       try {
         // Clean markdown code blocks if present
@@ -268,28 +283,30 @@ app.post('/api/cast', upload.single('photo'), async (req, res) => {
         casting = explanation;
       }
 
-      // Get judge evaluations if available
+      // Get judge evaluations if available.
+      //
+      // Judges now come back on the response as `judgeResults`, a flat map of
+      // judge key -> { score, response, usage }, rather than an array of
+      // evaluation objects with a nested `evals` bag. The score is still 0-1,
+      // and the reasoning text is `response` rather than `reasoning`.
       try {
-        const evalResults = chatResponse ? await chatResponse.evaluations : null;
-        console.log('Judge evaluation results:', evalResults ? `${evalResults.length} evaluations found` : 'None');
-        if (evalResults && evalResults.length > 0) {
-          // Extract judge score and comments from evaluation results
-          const firstEval = evalResults[0];
-          console.log('First evaluation:', JSON.stringify(firstEval, null, 2));
+        const judgeResults = chatResponse.judgeResults;
+        const judgeKeys = judgeResults ? Object.keys(judgeResults) : [];
+        console.log('Judge evaluation results:', judgeKeys.length ? `${judgeKeys.length} evaluations found` : 'None');
 
-          // Judge data is nested in evals object
-          const evalsData = (firstEval as any).evals;
-          if (evalsData) {
-            // Check for accuracy judge
-            const accuracyJudge = evalsData['$ld:ai:judge:accuracy'];
-            if (accuracyJudge && typeof accuracyJudge.score === 'number') {
-              judgeScore = accuracyJudge.score * 100; // Convert to percentage
-              console.log('Judge score extracted:', judgeScore);
+        if (judgeResults && judgeKeys.length > 0) {
+          // Prefer an accuracy judge; otherwise take whichever one ran, since
+          // the key is the judge's config key now and not a fixed $ld:ai name.
+          const accuracyKey = judgeKeys.find((k) => k.includes('accuracy')) ?? judgeKeys[0];
+          const accuracyJudge = judgeResults[accuracyKey];
 
-              if (accuracyJudge.reasoning) {
-                judgeComments = accuracyJudge.reasoning;
-                console.log('Judge comments:', judgeComments);
-              }
+          if (accuracyJudge && typeof accuracyJudge.score === 'number') {
+            judgeScore = accuracyJudge.score * 100; // Convert to percentage
+            console.log('Judge score extracted:', judgeScore);
+
+            if (accuracyJudge.response) {
+              judgeComments = accuracyJudge.response;
+              console.log('Judge comments:', judgeComments);
             }
           }
         }
@@ -691,26 +708,28 @@ app.get('/api/test-ld', async (_req, res) => {
   try {
     console.log('Testing LaunchDarkly AI config with key:', aiConfigKey);
 
-    const defaultValue = {
-      enabled: false
-    };
+    // inspectConfig reads the variation without invoking a model or emitting
+    // events, which is what a health check wants -- the old createChat probe
+    // built a chat object it never used, and this reports the served variation
+    // as well as whether it is on.
+    await aiReadyPromise;
+    const inspected = await inspectConfig(aiConfigKey, context);
 
-    const chat = await aiClient.createChat(aiConfigKey, context, defaultValue, {
-      testVariable: 'test'
-    });
-
-    console.log('Chat object received:', {
-      exists: !!chat,
-      hasInvoke: chat && typeof chat.invoke === 'function',
-      keys: chat ? Object.keys(chat) : null
+    console.log('Config inspected:', {
+      enabled: inspected.enabled,
+      hasConfig: !!inspected.config,
+      variationKey: inspected.meta?.variationKey,
     });
 
     res.json({
       success: true,
       configKey: aiConfigKey,
-      chatAvailable: !!chat,
-      chatCanInvoke: chat && typeof chat.invoke === 'function',
-      message: chat ? 'LaunchDarkly AI is available!' : 'LaunchDarkly AI not configured'
+      chatAvailable: inspected.enabled && !!inspected.config,
+      variationKey: inspected.meta?.variationKey ?? null,
+      model: inspected.config?.model?.name ?? null,
+      message: inspected.enabled && inspected.config
+        ? 'LaunchDarkly AI is available!'
+        : 'LaunchDarkly AI not configured'
     });
   } catch (error) {
     res.status(500).json({
