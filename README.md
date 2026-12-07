@@ -1,6 +1,8 @@
 # 🎄 Christmas Critter Casting Call
 ## The Observable AI Pet Casting Experiment That Discovered Golden Retrievers Can't Be Wise Men
 
+> Read the full walkthrough on LaunchDarkly Docs: [Observe multi-modal AI agents with session replay and online evaluations in LaunchDarkly](https://launchdarkly.com/docs/tutorials/observability-multimodal-agents?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents) · [Sign up for a free LaunchDarkly account](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents)
+
 **A multimodal AI experience where your pet becomes a star... and we discover AI's hidden biases through observability!**
 
 Transform your pet into a nativity character through personality questions, AI casting, and DALL-E 3 costume generation - while LaunchDarkly's observability reveals the fascinating patterns behind every decision.
@@ -68,19 +70,20 @@ npm start
 
 ### Prerequisites
 
-- Node.js 18+
-- LaunchDarkly account
-- OpenAI API key (for GPT-Image-1 images)
+- Node.js 20+
+- LaunchDarkly account ([sign up for free](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents))
+- OpenAI API key (for GPT-4o vision, OpenAI casting, and DALL-E 3 images)
 
 ### Step 1: Environment Variables
 
 Create a `.env` file:
 
 ```bash
-# Required
-LAUNCHDARKLY_SDK_KEY=sdk-your-key-here
+# Required (LD_SDK_KEY is standard in AI SDK 1.x; LAUNCHDARKLY_SDK_KEY is also accepted)
+LD_SDK_KEY=sdk-your-key-here
+LAUNCHDARKLY_CLIENT_ID=your-client-side-id-here
 
-# Optional but recommended for costume images
+# Required for vision parsing, OpenAI casting, and costume images
 OPENAI_API_KEY=sk-your-openai-key-here
 
 # Optional
@@ -246,15 +249,23 @@ Return a valid JSON response with role, explanation, costume, and imagePrompt.
 
 LaunchDarkly AI configs support **variable substitution** in prompts using `{{variableName}}` syntax:
 
-**How it works:**
-1. In your code, pass variables as the 4th parameter to `modelConfig()`:
+**How it works (`@launchdarkly/ai-server` 1.x + `@launchdarkly/ai-openai-messages` 1.x):**
+1. In your code, pass variables to `config({ key, handler: createOpenAIMessagesHandler() }).invoke(...)`:
    ```typescript
-   const config = await aiClient.modelConfig(configKey, context, defaultValue, {
-     petName: "Fluffy",
-     petType: "cat",
-     personality: "shy ninja, mysterious watcher"
+   import { config as aiConfig } from '@launchdarkly/ai-server';
+   import { createOpenAIMessagesHandler } from '@launchdarkly/ai-openai-messages';
+
+   const chatResponse = await aiConfig({
+     key: aiConfigKey,
+     handler: createOpenAIMessagesHandler(),
+   }).invoke('Generate the casting for this pet', context, {
+     petName: 'Fluffy',
+     petType: 'cat',
+     personality: 'shy ninja, mysterious watcher',
    });
    ```
+
+   Conversation content capture on OpenTelemetry spans is enabled by default in `1.x`. To opt out, call `configure({ options: { captureContent: false } })` from `@launchdarkly/ai-server`.
 
 2. In your LaunchDarkly AI config prompts, use `{{variableName}}`:
    - System prompt: `You are casting {{petName}} the {{petType}}`

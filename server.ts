@@ -3,7 +3,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import { init, type LDContext } from '@launchdarkly/node-server-sdk';
 import { config as aiConfig, initClient, inspectConfig } from '@launchdarkly/ai-server';
-import { createOpenAIHandler } from '@launchdarkly/ai-openai-messages';
+import { createOpenAIMessagesHandler } from '@launchdarkly/ai-openai-messages';
 import { Observability } from '@launchdarkly/observability-node';
 import OpenAI from 'openai';
 import path from 'path';
@@ -37,12 +37,12 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static('public'));
 
-// Initialize LaunchDarkly
-const sdkKey = process.env.LAUNCHDARKLY_SDK_KEY;
+// Initialize LaunchDarkly (supports LD_SDK_KEY for AI SDK 1.x or legacy LAUNCHDARKLY_SDK_KEY)
+const sdkKey = process.env.LD_SDK_KEY || process.env.LAUNCHDARKLY_SDK_KEY;
 const aiConfigKey = process.env.LAUNCHDARKLY_AI_CONFIG_KEY || 'christmas-critters';
 
 if (!sdkKey) {
-  console.error('*** Please set LAUNCHDARKLY_SDK_KEY in .env');
+  console.error('*** Please set LD_SDK_KEY (or LAUNCHDARKLY_SDK_KEY) in .env');
   process.exit(1);
 }
 
@@ -63,8 +63,8 @@ const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });
 
-// Store initialization promise
-const ldInitPromise = ldClient.waitForInitialization().then(() => {
+// Store initialization promise (5s timeout so invalid SDK keys fail fast)
+const ldInitPromise = ldClient.waitForInitialization({ timeout: 5 }).then(() => {
   console.log('✅ LaunchDarkly SDK initialized successfully');
   return true;
 }).catch((error) => {
@@ -74,16 +74,16 @@ const ldInitPromise = ldClient.waitForInitialization().then(() => {
 
 // Hand the client built above to the AI SDK rather than letting it make its
 // own, so AI calls and the observability plugin share one client.
-// The cast is required, not cosmetic: ai-server's LDClientInterface declares
-// close() as Promise<void> while node-server-sdk 9.13 returns void, so the
-// peer versions it accepts do not actually typecheck against it.
 const aiReadyPromise = ldInitPromise
-  .then(() => initClient(ldClient as unknown as Parameters<typeof initClient>[0]))
-  .then(() => true)
+  .then(async (initialized) => {
+    if (!initialized) return false;
+    await initClient(ldClient as unknown as Parameters<typeof initClient>[0]);
+    return true;
+  })
   .catch((error) => {
-  console.error('❌ LaunchDarkly AI SDK initialization failed:', error);
-  return false;
-});
+    console.error('❌ LaunchDarkly AI SDK initialization failed:', error);
+    return false;
+  });
 
 // API endpoint for pet casting with photo upload
 app.post('/api/cast', upload.single('photo'), async (req, res) => {
@@ -243,14 +243,13 @@ app.post('/api/cast', upload.single('photo'), async (req, res) => {
       // The LaunchDarkly config should have the full prompt template
       const userPrompt = 'Generate the casting for this pet';
 
-      // The first-party OpenAI handler renders the prompt templates and emits
-      // the duration, token, and success/error metrics. A hand-rolled handler
-      // would have to call parseTemplate itself; this one does not.
+      // The first-party OpenAI messages handler renders the prompt templates,
+      // captures conversation content on OTel spans by default (opt out via
+      // configure({ options: { captureContent: false } })), and emits duration,
+      // token, and success/error metrics automatically.
       const chatResponse = await aiConfig({
         key: aiConfigKey,
-        // The handler builds its own OpenAI client from OPENAI_API_KEY; its
-        // only argument is content-capture options, not a client instance.
-        handler: createOpenAIHandler(),
+        handler: createOpenAIMessagesHandler(),
       }).invoke(userPrompt, context, variables);
 
       const responseContent = chatResponse.response || '';
@@ -712,7 +711,17 @@ app.get('/api/test-ld', async (_req, res) => {
     // events, which is what a health check wants -- the old createChat probe
     // built a chat object it never used, and this reports the served variation
     // as well as whether it is on.
-    await aiReadyPromise;
+    const aiReady = await aiReadyPromise;
+    if (!aiReady) {
+      return res.json({
+        success: true,
+        configKey: aiConfigKey,
+        chatAvailable: false,
+        variationKey: null,
+        model: null,
+        message: 'LaunchDarkly AI SDK did not initialize (check LD_SDK_KEY)',
+      });
+    }
     const inspected = await inspectConfig(aiConfigKey, context);
 
     console.log('Config inspected:', {
