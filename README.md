@@ -1,7 +1,7 @@
 # 🎄 Christmas Critter Casting Call
 ## The Observable AI Pet Casting Experiment That Discovered Golden Retrievers Can't Be Wise Men
 
-> Read the full walkthrough on LaunchDarkly Docs: [Observe multi-modal AI agents with session replay and online evaluations in LaunchDarkly](https://launchdarkly.com/docs/tutorials/observability-multimodal-agents?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents) · [Sign up for a free LaunchDarkly account](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents)
+> Read the full walkthrough on LaunchDarkly Docs: [Monitor multi-modal AI agents with LaunchDarkly session replay and online evals](https://launchdarkly.com/docs/tutorials/observability-multimodal-agents?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents) · [Sign up for a free LaunchDarkly account](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents)
 
 **A multimodal AI experience where your pet becomes a star... and we discover AI's hidden biases through observability!**
 
@@ -70,7 +70,7 @@ npm start
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 20.6+
 - LaunchDarkly account ([sign up for free](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents))
 - OpenAI API key (for GPT-4o vision, OpenAI casting, and DALL-E 3 images)
 
@@ -101,13 +101,13 @@ Create an AI configuration in your LaunchDarkly dashboard:
 **Configuration**:
 - **Key**: `christmas-critters`
 - **Variation**: `festive`
-- **Type**: Chat/Completion
+- **Mode**: Completion (select the **Completions** tab under **Agent management** > **Agents**)
 - **Model Provider**: OpenAI
 - **Model**: `gpt-4o` (recommended for best results)
-- **Max Completion Tokens**: 1000 (Note: Use `max_completion_tokens` not `max_tokens` for newer OpenAI models)
+- **Max Output Tokens**: 1000 (Note: `@launchdarkly/ai-openai-messages` calls the OpenAI Responses API using `max_output_tokens` and automatically maps `max_tokens`, `max_completion_tokens`, or `max_output_tokens` from the AI config)
 
 **⚠️ IMPORTANT - Targeting Setup**:
-1. **Enable the AI config**: Make sure the `ChristmasCritters` config is enabled
+1. **Enable the AI config**: Make sure the `christmas-critters` config is enabled
 2. **Configure targeting rules**:
    - Go to the Targeting tab for your AI config
    - Set "Default variation" to `festive` (or your preferred variation)
@@ -118,10 +118,10 @@ Create an AI configuration in your LaunchDarkly dashboard:
 - **Enable Judge**: Yes
 - **Add Judges**: Click "Add Judge" button in your AI config
 - **Available Judge Types**:
-  - **Accuracy**: Set to **100%** weight - Evaluates how well the casting matches the pet's personality
+  - **Accuracy**: Set to **100%** sampling percentage - Evaluates how well the casting matches the pet's personality
   - **Relevance**: (Optional) Evaluates if the response stays on topic and addresses the casting request
   - **Toxicity**: (Optional) Ensures responses are family-friendly and appropriate
-- **Note**: The accuracy judge at 100% weight is sufficient for this use case, but you can add relevance and toxicity judges for additional safety
+- **Note**: The accuracy judge at 100% sampling percentage is sufficient for this use case, but you can add relevance and toxicity judges for additional safety
 
 **Variables** (these are passed from the code):
 - `{{petName}}` - The pet's name
@@ -138,7 +138,7 @@ Create an AI configuration in your LaunchDarkly dashboard:
 You are a brilliant casting director and pet analyst for a critter play where pets play EVERY role!
 
 Your job is to:
-1. Cast {{petName}}, a {{breed}} {{petType}}, based on their personality{{#appearance}} and appearance{{/appearance}}
+1. Cast {{petName}}, a {{breed}} {{petType}}, based on their personality and appearance (if photo details are provided below)
 2. Generate a creative, detailed image prompt for DALL-E 3
 
 🎭 IMPORTANT: Consider breed characteristics! For example:
@@ -167,20 +167,18 @@ Available roles (traditional + fun additions):
 
 Consider BOTH personality AND breed characteristics to find the PERFECT match!
 
-{{#appearance}}
-Pet's Appearance (from photo analysis):
+Pet's Appearance (from photo analysis; blank if no photo was uploaded):
 - Colors/Markings: {{appearance}}
 - Distinctive Features: {{distinctiveFeatures}}
 - Expression: {{expression}}
 - Full Description: {{fullDescription}}
-{{/appearance}}
 
 ALWAYS respond with VALID JSON in this exact format:
 {
   "role": "chosen play role",
   "explanation": "2-3 sentences why this role fits their personality AND appearance/breed",
   "costume": "detailed festive costume that complements their features",
-  "imagePrompt": "FOCUS ON THE PET'S FACE - Close-up portrait style showing facial features clearly. {{#fullDescription}}Start with: {{fullDescription}}{{/fullDescription}}{{^fullDescription}}Start with {{breed}} {{petType}}{{/fullDescription}}, layer personality visuals (confident stance, gentle eyes, etc.), add costume transformation (specific details like golden wings, decorative robes, festive accessories). Set in a magical holiday scene: crisp, starlit desert night near a cozy mudbrick caravan stall with warm golden glow from clay oil lamps, scattered hay and straw, twinkling stars above, geometric decorative patterns with festive touches. Create a warm, enchanting atmosphere that feels like a special holiday performance. Style: Painterly realism / children's-book illustration style. Maintain pet's unique features while adding costume. Emphasize the pet's face and expression. Secular setting; no people or religious symbols."
+  "imagePrompt": "FOCUS ON THE PET'S FACE - Close-up portrait style showing facial features clearly. Start with {{fullDescription}} (if provided, otherwise start with {{breed}} {{petType}} breed characteristics), layer personality visuals (confident stance, gentle eyes, etc.), add costume transformation (specific details like golden wings, decorative robes, festive accessories). Set in a magical holiday scene: crisp, starlit desert night near a cozy mudbrick caravan stall with warm golden glow from clay oil lamps, scattered hay and straw, twinkling stars above, geometric decorative patterns with festive touches. Create a warm, enchanting atmosphere that feels like a special holiday performance. Style: Painterly realism / children's-book illustration style. Maintain pet's unique features while adding costume. Emphasize the pet's face and expression. Secular setting; no people or religious symbols."
 }
 
 IMPORTANT IMAGE GENERATION NOTES:
@@ -214,16 +212,15 @@ SAFE REPLACEMENTS FOR DALL-E TO AVOID CONTENT FILTERS:
 Cast {{petName}}, a {{breed}} {{petType}}, in the play!
 
 Personality traits: {{personality}}
-{{#appearance}}
-Appearance (from photo):
+
+Appearance (from photo; blank if no photo was uploaded):
 - Colors/Markings: {{appearance}}
 - Distinctive Features: {{distinctiveFeatures}}
 - Expression: {{expression}}
 - Full Description: {{fullDescription}}
-{{/appearance}}
 
-Assign the PERFECT role that matches BOTH their personality AND {{#appearance}}appearance{{/appearance}}{{^appearance}}breed characteristics{{/appearance}}. Consider:
-{{#appearance}}- Their exact appearance from the photo{{/appearance}}
+Assign the PERFECT role that matches BOTH their personality AND appearance (or breed characteristics if no photo was uploaded). Consider:
+- Their exact appearance from the photo (if provided above)
 - Their natural breed tendencies (energy level, typical temperament, physical traits)
 - Quiz personality results (how they actually behave)
 - How comfortable they'd be in different roles
@@ -233,7 +230,7 @@ You can choose ANY role!
 
 Create a detailed, creative DALL-E prompt that:
 1. FOCUSES ON THE PET'S FACE - close-up portrait style
-2. {{#fullDescription}}Starts with: {{fullDescription}}{{/fullDescription}}{{^fullDescription}}Starts with breed characteristics (physical traits like coat type, ears, build, typical coloring){{/fullDescription}}
+2. Starts with {{fullDescription}} if provided, otherwise starts with breed characteristics (physical traits like coat type, ears, build, typical coloring)
 3. Layers in personality visuals (confident stance, gentle eyes, etc.)
 4. Adds specific costume details (golden wings, decorative robes, festive accessories, etc.)
 5. Sets scene in a magical holiday atmosphere: crisp, starlit desert night near a cozy mudbrick caravan stall with warm golden glow from clay oil lamps, scattered hay and straw, twinkling stars above, geometric decorative patterns with festive touches - create a warm, enchanting atmosphere that feels like a special holiday performance
@@ -278,7 +275,6 @@ LaunchDarkly AI configs support **variable substitution** in prompts using `{{va
 - ✅ A/B test different prompt variations
 - ✅ Update prompts without code changes
 - ✅ Consistent formatting across all requests
-- ✅ Use conditionals: `{{#hasPhoto}}Photo provided{{/hasPhoto}}`
 
 ### Step 3: Run the Application
 
@@ -331,9 +327,9 @@ Visit `http://localhost:3000` to see the magic! 🎄
 **Note**: Total processing takes 15-40 seconds. The loading screen displays during this process.
 
 **Code locations**:
-- Call 1: `server.ts:145-206` (Vision Parser)
-- Call 2: `server.ts:208-299` (LaunchDarkly AI Config)
-- Call 3: `server.ts:453-555` (DALL-E Generation)
+- Call 1: `server.ts:156-217` (Vision Parser)
+- Call 2: `server.ts:219-314` (LaunchDarkly AI Config; OpenAI fallback at `server.ts:315-466`)
+- Call 3: `server.ts:468-634` (DALL-E Generation)
 
 ## 📁 Project Structure
 
@@ -404,4 +400,4 @@ This project showcases multimodal AI across multiple stages:
 → Ensure judge is configured with appropriate evaluation criteria in LaunchDarkly
 
 ### Server won't start
-→ Ensure `LAUNCHDARKLY_SDK_KEY` is set in `.env`
+→ Ensure `LD_SDK_KEY` is set in `.env` (legacy `LAUNCHDARKLY_SDK_KEY` is also accepted)

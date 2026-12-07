@@ -1,16 +1,13 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import { init, type LDContext } from '@launchdarkly/node-server-sdk';
-import { config as aiConfig, initClient, inspectConfig } from '@launchdarkly/ai-server';
+import { init } from '@launchdarkly/node-server-sdk';
+import { config as aiConfig, initClient, inspectConfig, shutdown, type LDContext } from '@launchdarkly/ai-server';
 import { createOpenAIMessagesHandler } from '@launchdarkly/ai-openai-messages';
-import { Observability } from '@launchdarkly/observability-node';
 import OpenAI from 'openai';
 import path from 'path';
 import multer from 'multer';
 import sharp from 'sharp';
-import fs from 'fs';
-import { createReadStream } from 'fs';
 
 dotenv.config();
 
@@ -46,11 +43,10 @@ if (!sdkKey) {
   process.exit(1);
 }
 
-const ldClient = init(sdkKey, {
-  plugins: [
-    new Observability(),
-  ],
-});
+// Initialize LaunchDarkly without @launchdarkly/observability-node so
+// @launchdarkly/ai-server owns the global NodeTracerProvider and registers
+// ConversationIdSpanProcessor for online judge evaluation events.
+const ldClient = init(sdkKey);
 
 const context: LDContext = {
   kind: 'user',
@@ -58,10 +54,13 @@ const context: LDContext = {
   name: 'Holiday User',
 };
 
-// Initialize OpenAI for image generation
+// Initialize OpenAI for vision parsing, fallback casting, and image generation
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });
+
+// Reuse a single OpenAI messages handler across requests
+const openaiMessagesHandler = createOpenAIMessagesHandler();
 
 // Store initialization promise (5s timeout so invalid SDK keys fail fast)
 const ldInitPromise = ldClient.waitForInitialization({ timeout: 5 }).then(() => {
@@ -72,12 +71,12 @@ const ldInitPromise = ldClient.waitForInitialization({ timeout: 5 }).then(() => 
   return false;
 });
 
-// Hand the client built above to the AI SDK rather than letting it make its
-// own, so AI calls and the observability plugin share one client.
+// Hand the client built above to the AI SDK along with sdkKey so flag
+// evaluation and AI OpenTelemetry span export share one client cleanly.
 const aiReadyPromise = ldInitPromise
   .then(async (initialized) => {
     if (!initialized) return false;
-    await initClient(ldClient as unknown as Parameters<typeof initClient>[0]);
+    await initClient(ldClient, { sdkKey });
     return true;
   })
   .catch((error) => {
@@ -132,7 +131,7 @@ app.post('/api/cast', upload.single('photo'), async (req, res) => {
     let imagePrompt = '';
     let petDescription: any = null;
 
-    // Try to use LaunchDarkly AI config (v0.14.0+)
+    // Try to use LaunchDarkly AI config (@launchdarkly/ai-server 1.x)
     let judgeScore: number | null = null;
     let judgeComments: string | null = null;
 
@@ -249,7 +248,7 @@ app.post('/api/cast', upload.single('photo'), async (req, res) => {
       // token, and success/error metrics automatically.
       const chatResponse = await aiConfig({
         key: aiConfigKey,
-        handler: createOpenAIMessagesHandler(),
+        handler: openaiMessagesHandler,
       }).invoke(userPrompt, context, variables);
 
       const responseContent = chatResponse.response || '';
@@ -883,7 +882,7 @@ app.get('/api/test-observability', (_req, res) => {
 });
 
 // Start server
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`\n🎄 Christmas Critter Casting Call Server 🎄`);
   console.log(`✨ Running at http://localhost:${PORT}`);
   console.log(`\nFeatures enabled:`);
@@ -895,4 +894,28 @@ app.listen(PORT, () => {
   if (!process.env.LAUNCHDARKLY_CLIENT_ID) {
     console.log('⚠️  To enable observability, add LAUNCHDARKLY_CLIENT_ID to your .env file');
   }
+});
+
+// Flush pending LaunchDarkly events and OpenTelemetry spans on process exit
+let isShuttingDown = false;
+const handleShutdown = async (signal: string) => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`\nReceived ${signal}, flushing LaunchDarkly telemetry and shutting down...`);
+  server.close(async () => {
+    try {
+      await shutdown();
+    } catch (error) {
+      console.error('Error during LaunchDarkly AI SDK shutdown:', error);
+    }
+    process.exit(0);
+  });
+};
+
+process.on('SIGINT', () => {
+  void handleShutdown('SIGINT');
+});
+
+process.on('SIGTERM', () => {
+  void handleShutdown('SIGTERM');
 });

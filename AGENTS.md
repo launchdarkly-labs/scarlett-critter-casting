@@ -4,8 +4,8 @@ Christmas Critter Casting Call: an Express + TypeScript demo where a pet photo a
 
 ## Setup and commands
 
-- Node 20+. `npm install`, then `cp .env.template .env`. `LD_SDK_KEY` (or legacy `LAUNCHDARKLY_SDK_KEY`) and `LAUNCHDARKLY_CLIENT_ID` are required; `OPENAI_API_KEY` enables vision parsing, OpenAI casting, and image generation; `LAUNCHDARKLY_AI_CONFIG_KEY` defaults to `christmas-critters`.
-- OpenTelemetry trace peers (`@opentelemetry/sdk-trace-node`, `@opentelemetry/exporter-trace-otlp-http`, etc.) are declared in `package.json`; without them AI span export is silently disabled.
+- Node 20.6+ (`engines.node >=20.6.0`). `npm install`, then `cp .env.template .env`. `LD_SDK_KEY` (or legacy `LAUNCHDARKLY_SDK_KEY`), `LAUNCHDARKLY_CLIENT_ID`, and `OPENAI_API_KEY` are required; `LAUNCHDARKLY_AI_CONFIG_KEY` defaults to `christmas-critters`.
+- OpenTelemetry trace peers (`@opentelemetry/sdk-trace-node`, `@opentelemetry/exporter-trace-otlp-http`, etc.) are declared in `package.json` (or you can install `@launchdarkly/ai-otel` instead); if any OpenTelemetry peer is missing, `@launchdarkly/ai-server` logs a warning and disables AI span export. Do not attach `@launchdarkly/observability-node`'s `new Observability()` plugin to the same `init()` call, as its global `TracerProvider` collides with `@launchdarkly/ai-server`'s `ConversationIdSpanProcessor`.
 - `npm start` runs `ts-node server.ts` on port 3000; `npm run dev` adds nodemon reload.
 - `package-lock.json` and compiled `*.js` are gitignored on purpose; commit only `.ts`, `.json`, and markdown sources.
 
@@ -39,7 +39,7 @@ Only the middle call is under LaunchDarkly control. Keep that boundary when chan
 
 - `@launchdarkly/ai-server` `1.x` does not auto-load `.env`; `server.ts` calls `dotenv.config()` explicitly at startup.
 - When `christmas-critters` is disabled or LaunchDarkly is unreachable, `server.ts` catches the error and falls back to a direct OpenAI call so the app stays up while `GET /api/test-ld` reports `chatAvailable: false`.
-- Newer OpenAI models take `max_completion_tokens`, not `max_tokens`, in the config's model parameters.
+- `@launchdarkly/ai-openai-messages` uses the OpenAI Responses API (`max_output_tokens`) and automatically maps `max_tokens`, `max_completion_tokens`, or `max_output_tokens` from the AI config's model parameters.
 
 ## Docs in the repo
 
