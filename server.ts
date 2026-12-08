@@ -707,9 +707,9 @@ app.get('/api/test-ld', async (_req, res) => {
     console.log('Testing LaunchDarkly AI config with key:', aiConfigKey);
 
     // inspectConfig reads the variation without invoking a model or emitting
-    // events, which is what a health check wants -- the old createChat probe
-    // built a chat object it never used, and this reports the served variation
-    // as well as whether it is on.
+    // generation, duration, or token events, which is what a health check
+    // wants -- the old createChat probe built a chat object it never used,
+    // and this reports the served variation as well as whether it is on.
     const aiReady = await aiReadyPromise;
     if (!aiReady) {
       return res.json({
