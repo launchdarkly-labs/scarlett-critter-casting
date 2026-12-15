@@ -1,7 +1,7 @@
 # 🎄 Christmas Critter Casting Call
 ## The Observable AI Pet Casting Experiment That Discovered Golden Retrievers Can't Be Wise Men
 
-> Read the full walkthrough on LaunchDarkly Docs: [Monitor multi-modal AI agents with LaunchDarkly session replay and online evals](https://launchdarkly.com/docs/tutorials/observability-multimodal-agents?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents) · [Sign up for a free LaunchDarkly account](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents)
+> Read the full walkthrough on LaunchDarkly Docs: [Monitor multi-modal AI agents with LaunchDarkly session replay and online evals](https://launchdarkly.com/docs/tutorials/observability-multimodal-agents?utm_source=github&utm_medium=sample_repo&utm_campaign=devrel&utm_term=agent_control&utm_content=scarlett_critter_casting_readme) · [Sign up for a free LaunchDarkly account](https://app.launchdarkly.com/signup)
 
 **A multimodal AI experience where your pet becomes a star... and we discover AI's hidden biases through observability!**
 
@@ -71,7 +71,7 @@ npm start
 ### Prerequisites
 
 - Node.js 20.6+
-- LaunchDarkly account ([sign up for free](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_observability-multimodal-agents))
+- LaunchDarkly account ([sign up for free](https://app.launchdarkly.com/signup))
 - OpenAI API key (for GPT-4o vision, OpenAI casting, and DALL-E 3 images)
 
 ### Step 1: Environment Variables
